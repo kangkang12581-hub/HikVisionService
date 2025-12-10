@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>用户摄像头 - {{ user_id }}</title>
+    <script src="/static/socket.io.min.js"></script>
+    <script src="/static/video-worker.js"></script>
+    <link rel="stylesheet" type="text/css" href="/static/userStyle.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>摄像头控制面板</h1>
+            <div class="user-id">用户ID: {{ user_id }}</div>
+        </header>
+        
+        <div class="video-container">
+        <canvas id="live-video"></canvas>
+        <div id="video-placeholder" class="placeholder">
+            视频流已停止，点击"播放"按钮启动
+        </div>
+        </div>
+        
+        <div class="controls">
+            <button id="start-btn" class="btn btn-start">
+                <i>▶</i> 播放
+            </button>
+            <button id="stop-btn" class="btn btn-stop" disabled>
+                <i>⏹</i> 停止
+            </button>
+        </div>
+        
+        <div class="status-card">
+            <div class="status-header">
+                <div class="status-title">会话状态</div>
+            </div>
+            <div class="status-content">
+                <div class="status-item">
+                    <div class="status-label">连接状态</div>
+                    <div id="connection-status" class="status-value">正在连接...</div>
+                </div>
+                <div class="status-item">
+                    <div class="status-label">视频流状态</div>
+                    <div id="stream-status" class="status-value">
+                        <span class="stream-status status-stopped">已停止</span>
+                    </div>
+                </div>
+                <div class="status-item">
+                    <div class="status-label">帧更新时间</div>
+                    <div id="frame-time" class="status-value">--:--:--</div>
+                </div>
+                <div class="status-item">
+                    <div class="status-label">会话ID</div>
+                    <div id="session-id" class="status-value">等待连接...</div>
+                </div>
+            </div>
+        </div>
+        
+        <footer>
+            <p>© 2025 Quincy多用户摄像头服务器 | 用户: {{ user_id }}</p>
+        </footer>
+    </div>
+    
+    <script>
+
+        // test only, check webtransport is supportd or not, 31th Aug 2025
+        if ('VideoDecoder' in window) {
+            console.log('WebCodecs API 可用');
+        }else{
+            console.log('WebCodecs is ok');}
+        const videoElement = document.getElementById('live-video');
+        const videoPlaceholder = document.getElementById('video-placeholder');
+        const startBtn = document.getElementById('start-btn');
+        const stopBtn = document.getElementById('stop-btn');
+        const connectionStatus = document.getElementById('connection-status');
+        const streamStatus = document.getElementById('stream-status');
+        const frameTime = document.getElementById('frame-time');
+        const sessionIdElement = document.getElementById('session-id');
+
+
+        const socket = io('http://192.168.30.66:5500', {
+           transports:['websocket'],
+           reconnection:true,
+           reconnectionDelay: 1000,
+           reconnectionAttempts: 5
+        });
+
+        // 更新帧时间显示
+        function updateFrameTime() {
+            const now = new Date();
+            const timeStr = now.toTimeString().split(' ')[0];
+            frameTime.textContent = timeStr;
+        }
+        
+        // 初始状态
+        videoElement.style.display = 'none';
+        videoPlaceholder.style.display = 'block';
+        
+        // 连接状态
+        socket.on('connect', () => {
+            connectionStatus.textContent = '已连接';
+            connectionStatus.style.color = '#27ae60';
+        });
+        
+        socket.on('disconnect', () => {
+            connectionStatus.textContent = '已断开';
+            connectionStatus.style.color = '#e74c3c';
+        });
+        
+        socket.on('connection_status', (data) => {
+            sessionIdElement.textContent = data.sid.substring(0, 10) + '...';
+        });
+        
+
+        // test only, updated 30 Aug 2025
+        videoElement.width = 640;
+        videoElement.height = 480;
+        const offscreen = videoElement.transferControlToOffscreen();
+        const worker = new Worker('/static/video-worker.js');
+        // init worker
+        worker.postMessage({
+            type:'init',
+            canvas: offscreen,
+            width: videoElement.width,
+            height: videoElement.height
+        }, [offscreen]);
+
+        // deal with worker message
+        worker.onmessage = function(e) {
+            switch (e.data.type) {
+            case 'init_sucess':
+                console.log('web worker inited init_sucess');
+                break;
+            case 'init_failed':
+                console.error('web worker inited failed');
+                break;
+            }
+        }
+        // 接收视频帧, send to worker to deal with, test only ,updated 30 Aug
+        socket.on('video_frame', function(data) {
+            // 将ArrayBuffer传输给Worker，避免复制
+            // videoElement.width = data.image.width;
+            // videoElement.height = data.image.height;
+            worker.postMessage({
+                type: 'frame',
+                frame: data.image // 假设data.image是ArrayBuffer
+            }, [data.image]); // 转移ArrayBuffer所有权
+
+
+        	if (videoElement.style.display === 'none') {
+            	videoElement.style.display = 'block';
+            	videoPlaceholder.style.display = 'none';
+        		}	
+        });
+
+        // 响应窗口大小变化 test only
+        window.addEventListener('resize', function() {
+            worker.postMessage({
+                type: 'resize',
+                width: videoElement.width,
+                height: videoElement.height
+            });
+        });
+
+
+        // 流状态更新
+        socket.on('stream_status', (data) => {
+            const statusElem = streamStatus.querySelector('.stream-status');
+            
+            if (data.status === 'started') {
+                statusElem.textContent = '活动中';
+                statusElem.className = 'stream-status status-active';
+                startBtn.disabled = true;
+                stopBtn.disabled = false;
+            } else if (data.status === 'stopped') {
+                statusElem.textContent = '已停止';
+                statusElem.className = 'stream-status status-stopped';
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+                videoElement.style.display = 'none';
+                videoPlaceholder.style.display = 'block';
+            }
+        });
+        
+        // 按钮事件
+        startBtn.addEventListener('click', () => {
+            socket.emit('start_stream');
+        });
+        
+        stopBtn.addEventListener('click', () => {
+        socket.emit('stop_stream');
+        startBtn.disabled=false;
+        stopBtn.disabled=true;
+        });
+        
+        // 初始更新时间
+        updateFrameTime();
+        setInterval(updateFrameTime, 100);
+        
+        // 页面卸载时断开
+        window.addEventListener('beforeunload', () => {
+            socket.emit('stop_stream');
+            socket.disconnect();
+            worker.postMessage({type: 'close'});
+        });
+    </script>
+</body>
+</html>

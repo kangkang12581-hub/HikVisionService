@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>用户摄像头 - {{ user_id }}</title>
+    <script src="/static/socket.io.min.js"></script>
+    <link rel="stylesheet" type="text/css" href="/static/userStyle.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>摄像头控制面板</h1>
+            <div class="user-id">用户ID: {{ user_id }}</div>
+        </header>
+        
+        <div class="video-container">
+        <canvas id="live-video"></canvas>
+        <div id="video-placeholder" class="placeholder">
+            视频流已停止，点击"播放"按钮启动
+        </div>
+        </div>
+        
+        <div class="controls">
+            <button id="start-btn" class="btn btn-start">
+                <i>▶</i> 播放
+            </button>
+            <button id="stop-btn" class="btn btn-stop" disabled>
+                <i>⏹</i> 停止
+            </button>
+        </div>
+        
+        <div class="status-card">
+            <div class="status-header">
+                <div class="status-title">会话状态</div>
+            </div>
+            <div class="status-content">
+                <div class="status-item">
+                    <div class="status-label">连接状态</div>
+                    <div id="connection-status" class="status-value">正在连接...</div>
+                </div>
+                <div class="status-item">
+                    <div class="status-label">视频流状态</div>
+                    <div id="stream-status" class="status-value">
+                        <span class="stream-status status-stopped">已停止</span>
+                    </div>
+                </div>
+                <div class="status-item">
+                    <div class="status-label">帧更新时间</div>
+                    <div id="frame-time" class="status-value">--:--:--</div>
+                </div>
+                <div class="status-item">
+                    <div class="status-label">会话ID</div>
+                    <div id="session-id" class="status-value">等待连接...</div>
+                </div>
+            </div>
+        </div>
+        
+        <footer>
+            <p>© 2025 Quincy多用户摄像头服务器 | 用户: {{ user_id }}</p>
+        </footer>
+    </div>
+    
+    <script>
+
+        const videoElement = document.getElementById('live-video');
+        const videoPlaceholder = document.getElementById('video-placeholder');
+        const startBtn = document.getElementById('start-btn');
+        const stopBtn = document.getElementById('stop-btn');
+        const connectionStatus = document.getElementById('connection-status');
+        const streamStatus = document.getElementById('stream-status');
+        const frameTime = document.getElementById('frame-time');
+        const sessionIdElement = document.getElementById('session-id');
+        // const ctx = videoElement.getContext('2d');
+        const gl = videoElement.getContext('webgl') || videoElement.getContext('experimental-webgl');
+        if (!gl){
+            alert('Your exploer do not support WegGL!');
+        }
+
+        // 初始化WebGL
+        function initWebGL() {
+            // 顶点着色器
+            const vsSource = `
+                attribute vec2 aPosition;
+                varying vec2 vTexCoord;
+                
+                void main() {
+                    gl_Position = vec4(aPosition, 0.0, 1.0);
+                    vTexCoord = aPosition * 0.5 + 0.5;
+                }
+            `;
+            
+            // 片段着色器
+            const fsSource = `
+                precision mediump float;
+                varying vec2 vTexCoord;
+                uniform sampler2D uSampler;
+                
+                void main() {
+                    gl_FragColor = texture2D(uSampler, vTexCoord);
+                }
+            `;
+            
+            // 创建着色器程序
+            const vertexShader = gl.createShader(gl.VERTEX_SHADER);
+            gl.shaderSource(vertexShader, vsSource);
+            gl.compileShader(vertexShader);
+            
+            const fragmentShader = gl.createShader(gl.FRAGMENT_SHADER);
+            gl.shaderSource(fragmentShader, fsSource);
+            gl.compileShader(fragmentShader);
+            
+            const shaderProgram = gl.createProgram();
+            gl.attachShader(shaderProgram, vertexShader);
+            gl.attachShader(shaderProgram, fragmentShader);
+            gl.linkProgram(shaderProgram);
+            gl.useProgram(shaderProgram);
+            
+            // 设置顶点缓冲区
+            const vertices = new Float32Array([
+                -1.0, -1.0,
+                1.0, -1.0,
+                -1.0, 1.0,
+                1.0, 1.0
+            ]);
+            
+            const vertexBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+            
+            const aPosition = gl.getAttribLocation(shaderProgram, 'aPosition');
+            gl.enableVertexAttribArray(aPosition);
+            gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 0, 0);
+            
+            // 创建纹理
+            const texture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            
+            return { shaderProgram, texture };
+        }
+
+        const { shaderProgram, texture } = initWebGL();
+        const uSampler = gl.getUniformLocation(shaderProgram,'uSampler');
+    	const socket = io('http://192.168.30.66:5500', {
+    	   transports:['websocket'],
+           reconnection:true,
+           reconnectionDelay: 1000,
+           reconnectionAttempts: 5
+        });
+
+        // 更新帧时间显示
+        function updateFrameTime() {
+            const now = new Date();
+            const timeStr = now.toTimeString().split(' ')[0];
+            frameTime.textContent = timeStr;
+        }
+        
+        // 初始状态
+        videoElement.style.display = 'none';
+        videoPlaceholder.style.display = 'block';
+        
+        // 连接状态
+        socket.on('connect', () => {
+            connectionStatus.textContent = '已连接';
+            connectionStatus.style.color = '#27ae60';
+        });
+        
+        socket.on('disconnect', () => {
+            connectionStatus.textContent = '已断开';
+            connectionStatus.style.color = '#e74c3c';
+        });
+        
+        socket.on('connection_status', (data) => {
+            sessionIdElement.textContent = data.sid.substring(0, 20) + '...';
+        });
+        
+        // 接收视频帧
+        socket.on('video_frame', function(data) {
+		const blob = new Blob([data.image], {type: 'image/webp'});
+		const url = URL.createObjectURL(blob);
+
+		// create img object
+		const img = new Image();
+		img.onload = function(){
+            // update 纹理
+            gl.bindTexture(gl.TEXTURE_2D,texture);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+
+            // 渲染帧
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            URL.revokeObjectURL(url);
+
+	// console.log('img size:',img.width,'x',img.height)
+            videoElement.width = img.width;
+            videoElement.height = img.height;
+            gl.viewport(0, 0, videoElement.width, videoElement.height);
+		};
+        img.error = function(){
+            console.error('Img load failed!');
+            URL.revokeObjectURL(url);
+        }
+		img.src = url;
+            	
+    	if (videoElement.style.display === 'none') {
+        	videoElement.style.display = 'block';
+        	videoPlaceholder.style.display = 'none';
+    		}	
+        });
+
+        // 响应窗口大小变化
+        window.addEventListener('resize', function() {
+            // canvas.width = window.innerWidth;
+            // canvas.height = window.innerHeight;
+            gl.viewport(0, 0, videoElement.width, videoElement.height);
+        });
+
+        // 流状态更新
+        socket.on('stream_status', (data) => {
+            const statusElem = streamStatus.querySelector('.stream-status');
+            
+            if (data.status === 'started') {
+                statusElem.textContent = '活动中';
+                statusElem.className = 'stream-status status-active';
+                startBtn.disabled = true;
+                stopBtn.disabled = false;
+            } else if (data.status === 'stopped') {
+                statusElem.textContent = '已停止';
+                statusElem.className = 'stream-status status-stopped';
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+                videoElement.style.display = 'none';
+                videoPlaceholder.style.display = 'block';
+            }
+        });
+        
+        // 按钮事件
+        startBtn.addEventListener('click', () => {
+            socket.emit('start_stream');
+        });
+        
+        stopBtn.addEventListener('click', () => {
+        socket.emit('stop_stream');
+        startBtn.disabled=false;
+        stopBtn.disabled=true;
+       //  gl.clearRect(0,0,videoElement.width,videoElement.height);
+        });
+        
+        // 初始更新时间
+        updateFrameTime();
+        setInterval(updateFrameTime, 100);
+        
+        // 页面卸载时断开
+        window.addEventListener('beforeunload', () => {
+            socket.emit('stop_stream');
+            socket.disconnect();
+        });
+    </script>
+</body>
+</html>

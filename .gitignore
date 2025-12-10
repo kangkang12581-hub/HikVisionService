@@ -1,0 +1,91 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg
+*.egg-info/
+dist/
+build/
+*.whl
+.Python
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Logs
+logs/
+*.log
+SdkLog_Python/
+*.log.*
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.cache
+
+# Image captures
+pic/*.jpg
+pic/*.png
+pic/*.bmp
+HCNetSDK/backups_unuse/*.jpg
+HCNetSDK/backups_unuse/*.mp4
+
+# Docker
+.dockerignore
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# OS specific
+Thumbs.db
+Desktop.ini
+
+# Test and coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Media files (optional - uncomment if needed)
+# *.mp4
+# *.avi
+# *.mov
+
+# Certificates and sensitive data
+*.pem
+*.key
+cert/
+HCNetSDK/lib/cert/*
+
+# Node modules (if any frontend dependencies)
+node_modules/
+
+# Compiled files
+*.o
+*.a
+*.lib
+*.dll
+*.exe
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+

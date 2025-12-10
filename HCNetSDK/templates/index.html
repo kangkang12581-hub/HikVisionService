@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>多用户流媒体服务器</title>
+    <script src="/static/socket.io.min.js"></script>
+    <link rel="stylesheet" type="text/css" href="/static/indexStyle.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>流媒体服务器</h1>
+            <p class="subtitle">支持多个用户独立控制单设备视频流</p>
+        </header>
+        
+        <div class="card">
+            <h2>创建新用户会话</h2>
+            <p>输入用户ID创建一个新的视频头流会话：</p>
+            <div class="user-form">
+                <input type="text" id="user-id" placeholder="输入用户ID (例如: user1)">
+                <button id="create-session">创建会话</button>
+            </div>
+        </div>
+        
+        <div class="card">
+            <h2>当前活动会话</h2>
+            <p>已连接的会话：</p>
+            <div id="session-status" class="status">
+                未连接
+            </div>
+            <div id="active-users" class="active-users"></div>
+        </div>
+        
+        <footer>
+            <p>© 2025 Quincy高并发流媒体服务器 | 基于 Flask 和 WebSocket</p>
+        </footer>
+    </div>
+    
+    <script>
+        const socket = io();
+        const userIdInput = document.getElementById('user-id');
+        const createBtn = document.getElementById('create-session');
+        const sessionStatus = document.getElementById('session-status');
+        const activeUsersDiv = document.getElementById('active-users');
+        
+        let currentSessionId = null;
+        
+        // 连接状态
+        socket.on('connection_status', (data) => {
+            currentSessionId = data.sid;
+            sessionStatus.textContent = `已连接，会话ID: ${data.sid.substring(0, 12)}...`;
+            sessionStatus.style.display = 'block';
+            sessionStatus.style.backgroundColor = '#2ecc7122';
+        });
+        
+        // 创建新会话
+        createBtn.addEventListener('click', () => {
+            const userId = userIdInput.value.trim();
+            if (userId) {
+                window.location.href = `/user/${userId}`;
+            } else {
+                alert('请输入用户ID');
+            }
+        });
+        
+        // 用户ID输入框回车事件
+        userIdInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                createBtn.click();
+            }
+        });
+        
+        // 更新活动用户列表
+        function updateActiveUsers(users) {
+            activeUsersDiv.innerHTML = '';
+            users.forEach(user => {
+                const badge = document.createElement('div');
+                badge.className = 'user-badge';
+                badge.textContent = `${user.id} (${user.status})`;
+                activeUsersDiv.appendChild(badge);
+            });
+        }
+        
+        // 初始示例活动用户
+        updateActiveUsers([
+            {id: 'user1', status: '活动'},
+            {id: 'user2', status: '活动'},
+            {id: 'user3', status: '空闲'}
+        ]);
+    </script>
+</body>
+</html>

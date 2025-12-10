@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebSocket实时视频流</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f5f5f5;
+            padding: 20px;
+        }
+        #video-container {
+            position: relative;
+            margin-bottom: 20px;
+        }
+        #canvas {
+            border: 2px solid #333;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+            background-color: #000;
+        }
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+        button {
+            padding: 8px 16px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        #status {
+            padding: 10px;
+            border-radius: 4px;
+            margin-top: 10px;
+        }
+        .connected {
+            background-color: #dff0d8;
+            color: #3c763d;
+        }
+        .disconnected {
+            background-color: #f2dede;
+            color: #a94442;
+        }
+        #stats {
+            margin-top: 15px;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+    <h1>实时视频流演示</h1>
+    
+    <div id="video-container">
+        <canvas id="canvas" width="1080" height="720"></canvas>
+    </div>
+    
+    <div class="controls">
+        <button id="startBtn">开始流</button>
+        <button id="stopBtn" disabled>停止流</button>
+    </div>
+    
+    <div id="status" class="disconnected">状态: 未连接</div>
+    
+    <div id="stats">
+        <div>帧率: <span id="fps">0</span> FPS</div>
+        <div>延迟: <span id="latency">0</span> ms</div>
+        <div>分辨率: <span id="resolution">1080x720</span></div>
+    </div>
+
+    <script src = "{{ url_for('static', filename='socket.io.js') }}">
+        // console.log('type of IO',typeof io);
+    </script>
+    <script>
+        // DOM元素
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const statusDiv = document.getElementById('status');
+        const fpsSpan = document.getElementById('fps');
+        const latencySpan = document.getElementById('latency');
+        const resolutionSpan = document.getElementById('resolution');
+        
+        // 状态变量
+        let socket = null;
+        let streamActive = false;
+        let frameCount = 0;
+        let lastFpsUpdate = 0;
+        let currentFps = 0;
+        let lastFrameTime = 0;
+        
+        // 初始化Canvas
+        function initCanvas(width, height) {
+            canvas.width = width;
+            canvas.height = height;
+            resolutionSpan.textContent = `${width}x${height}`;
+        }
+        
+        // 计算帧率
+        function updateFps() {
+            const now = performance.now();
+            frameCount++;
+            
+            if (now - lastFpsUpdate >= 3000) {
+                currentFps = Math.round((frameCount * 3000) / (now - lastFpsUpdate));
+                fpsSpan.textContent = currentFps;
+                frameCount = 0;
+                lastFpsUpdate = now;
+            }
+            
+            if (lastFrameTime > 0) {
+                const latency = now - lastFrameTime;
+                latencySpan.textContent = Math.round(latency);
+            }
+        }
+        
+        // 绘制帧到Canvas
+        function drawFrame(base64Image) {
+            const img = new Image();
+            img.onload = () => {
+                // 首次运行时初始化Canvas尺寸
+                if (canvas.width !== img.width || canvas.height !== img.height) {
+                    initCanvas(img.width, img.height);
+                }
+                
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                // setTimeout(() => requestAnimationFrame(drawFrame),50);
+                lastFrameTime = performance.now();
+                updateFps();
+            };
+            img.src = `data:image/jpeg;base64,${base64Image}`;
+        }
+        
+        // 连接WebSocket
+        function connectWebSocket() {
+            // 如果已有连接则先断开
+            if (socket) {
+                socket.disconnect();
+                console.log('socket statu:',socket.connected);
+            }
+            
+            // 建立新连接 (注意: 根据实际部署修改URL)
+            socket = io.connect('http://'+document.domain + ':' + location.port);
+            socket.on('connect', () => {
+                console.log('WebSocket连接成功');
+                statusDiv.textContent = '状态: 已连接';
+                statusDiv.className = 'status connected';
+                startBtn.disabled = true;
+                stopBtn.disabled = false;
+            });
+            
+            socket.on('disconnect', () => {
+                console.log('WebSocket断开连接');
+                statusDiv.textContent = '状态: 已断开';
+                statusDiv.className = 'status disconnected';
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
+                streamActive = false;
+            });
+            
+            socket.on('frame', (data) => {
+                if (streamActive) {
+                    drawFrame(data.image);
+                }
+            });
+            
+            socket.on('error', (error) => {
+                console.error('WebSocket错误:', error);
+                statusDiv.textContent = '状态: 错误 - ' + error;
+                statusDiv.className = 'status disconnected';
+            });
+        }
+        
+        // 开始视频流
+        function startStream() {
+            if (socket) {
+                streamActive = true;
+                socket.emit('start_stream');
+                console.log('请求开始视频流');
+            }
+        }
+        
+        // 停止视频流
+        function stopStream() {
+            if (socket && socket.connected) {
+                streamActive = false;
+                socket.emit('stop_stream');
+                console.log('请求停止视频流');
+                
+                // 清空Canvas
+                ctx.fillStyle = 'black';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                // disable buttons
+                startBtn.disabled=false;
+                stopBtn.disabled=true;
+            }
+        }
+        
+        // 事件监听
+        startBtn.addEventListener('click', () => {
+            connectWebSocket();
+            startStream();
+            console.log('startStream is exceed!');
+        });
+        
+        stopBtn.addEventListener('click', stopStream);
+        
+        // 初始化默认Canvas大小
+        initCanvas(1080, 720);
+    </script>
+</body>
+</html>
